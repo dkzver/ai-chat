@@ -25,3 +25,15 @@ services:
         sync: false
       - key: PUBLIC_BASE_URL
         sync: false
+      - key: WEB_PUBLISH_SECRET
+        sync: false
+      - key: REDDIT_CLIENT_ID
+        sync: false
+      - key: REDDIT_CLIENT_SECRET
+        sync: false
+      - key: REDDIT_USERNAME
+        sync: false
+      - key: REDDIT_PASSWORD
+        sync: false
+      - key: REDDIT_SUBREDDITS
+        sync: false

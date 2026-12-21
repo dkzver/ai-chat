@@ -4,6 +4,11 @@ const inputEl = document.getElementById("input");
 const sendEl = document.getElementById("send");
 const clearEl = document.getElementById("clear");
 const badgeEl = document.getElementById("model-badge");
+const publishMode = document.getElementById("publish-mode");
+const publishToggle = document.getElementById("publish-toggle");
+const publishOptions = document.getElementById("publish-options");
+const publishTarget = document.getElementById("publish-target");
+const publishSecret = document.getElementById("publish-secret");
 
 const history = [];
 let busy = false;
@@ -14,6 +19,20 @@ fetch("/api/config")
     if (!config) return;
     badgeEl.textContent = `${config.provider} · ${config.model}`;
     badgeEl.hidden = false;
+  })
+  .catch(() => {});
+
+fetch("/api/targets")
+  .then((response) => (response.ok ? response.json() : null))
+  .then((data) => {
+    if (!data || !data.canPublish || !data.targets?.length) return;
+    for (const target of data.targets) {
+      const option = document.createElement("option");
+      option.value = target.id;
+      option.textContent = target.label;
+      publishTarget.appendChild(option);
+    }
+    publishMode.hidden = false;
   })
   .catch(() => {});
 
@@ -127,13 +146,58 @@ async function sendMessage(text) {
   }
 }
 
+async function publishPost(text) {
+  const secret = publishSecret.value.trim();
+  if (!secret) {
+    publishSecret.focus();
+    return;
+  }
+
+  const targetLabel = publishTarget.selectedOptions[0]?.textContent || publishTarget.value;
+  addMessage("user", `${text}\n\n→ ${targetLabel}`);
+  const bubble = addMessage("assistant", "");
+  bubble.classList.add("msg__bubble--pending");
+  setBusy(true);
+
+  try {
+    const response = await fetch("/api/publish", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${secret}` },
+      body: JSON.stringify({ topic: text, target: publishTarget.value }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+
+    const lines = [`Опубликовано (${data.platform === "reddit" ? "Reddit" : "Telegram"}).`];
+    if (data.title) lines.push("", data.title);
+    if (data.post) lines.push("", data.post);
+    if (data.url) lines.push("", data.url);
+    bubble.textContent = lines.join("\n");
+  } catch (error) {
+    bubble.classList.add("msg__bubble--error");
+    bubble.textContent = `Ошибка: ${error.message}`;
+  } finally {
+    bubble.classList.remove("msg__bubble--pending");
+    setBusy(false);
+  }
+}
+
 formEl.addEventListener("submit", (event) => {
   event.preventDefault();
   const text = inputEl.value.trim();
   if (!text || busy) return;
   inputEl.value = "";
   inputEl.style.height = "auto";
-  sendMessage(text);
+  if (publishToggle.checked) {
+    publishPost(text);
+  } else {
+    sendMessage(text);
+  }
+});
+
+publishToggle.addEventListener("change", () => {
+  publishOptions.hidden = !publishToggle.checked;
+  if (publishToggle.checked) (publishSecret.value ? publishTarget : publishSecret).focus();
 });
 
 inputEl.addEventListener("input", () => {

@@ -1,73 +1,44 @@
 import { timingSafeEqual } from "node:crypto";
+import { generateChannelPost, MAX_MESSAGE_LENGTH } from "./post.js";
 
-const SYSTEM_PROMPT = `Ты — автор Telegram-канала. Пиши готовые посты: живой, полезный текст без воды, без юмора, без приветствий и кликбейта, строго по теме. Это обычный текст для Telegram, без markdown-разметки. Абзацы разделяй пустой строкой.`;
-
-const MAX_MESSAGE_LENGTH = 4096;
-
-function safeEqual(a, b) {
+export function safeEqual(a, b) {
   const bufA = Buffer.from(String(a));
   const bufB = Buffer.from(String(b));
   return bufA.length === bufB.length && timingSafeEqual(bufA, bufB);
 }
 
+export async function telegramApi(token, method, payload = {}) {
+  if (!token) throw new Error("TELEGRAM_BOT_TOKEN не задан");
+  const response = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!data.ok) throw new Error(`Telegram ${method}: ${data.description || `HTTP ${response.status}`}`);
+  return data.result;
+}
+
+export async function publishToChannel(config, text, channelId = config.telegramChannelId, token = config.telegramToken) {
+  if (!channelId) throw new Error("TELEGRAM_CHANNEL_ID не задан");
+  return telegramApi(token, "sendMessage", {
+    chat_id: channelId,
+    text: text.slice(0, MAX_MESSAGE_LENGTH),
+    disable_web_page_preview: true,
+  });
+}
+
 export function createTelegram({ config, generateText, researchText }) {
   const isAdmin = (userId) => Boolean(config.telegramAdminId) && String(userId) === config.telegramAdminId;
-
-  async function tg(method, payload = {}) {
-    if (!config.telegramToken) throw new Error("TELEGRAM_BOT_TOKEN не задан");
-    const response = await fetch(`https://api.telegram.org/bot${config.telegramToken}/${method}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    const data = await response.json().catch(() => ({}));
-    if (!data.ok) throw new Error(`Telegram ${method}: ${data.description || `HTTP ${response.status}`}`);
-    return data.result;
-  }
-
-  async function generatePost(topic, mode = "auto") {
-    const topicLine = topic || "придумай сам интересную тему в рамках канала";
-    const style = `Стиль канала: ${config.channelPrompt}`;
-    const quickPrompt = [style, `Тема: ${topicLine}`, "Напиши один готовый короткий пост."].join("\n");
-
-    if (mode === "quick") {
-      const text = await generateText(SYSTEM_PROMPT, quickPrompt);
-      if (!text) throw new Error("SubQ вернул пустой ответ");
-      return text.slice(0, MAX_MESSAGE_LENGTH);
-    }
-
-    const instructions = `${SYSTEM_PROMPT}\n\n${style}`;
-    const input = [
-      `Тема: ${topicLine}`,
-      mode === "deep"
-        ? "Обязательно проверь актуальные факты в интернете перед написанием."
-        : "Если для точности нужны свежие факты, найди их в интернете.",
-      "Напиши один готовый короткий пост.",
-    ].join("\n");
-
-    try {
-      const text = await researchText(instructions, input);
-      if (text) return text.slice(0, MAX_MESSAGE_LENGTH);
-    } catch (error) {
-      console.error("[telegram] research failed, fallback to chat:", error.message);
-    }
-
-    const text = await generateText(SYSTEM_PROMPT, quickPrompt);
-    if (!text) throw new Error("SubQ вернул пустой ответ");
-    return text.slice(0, MAX_MESSAGE_LENGTH);
-  }
-
-  async function publish(text) {
-    if (!config.telegramChannelId) throw new Error("TELEGRAM_CHANNEL_ID не задан");
-    return tg("sendMessage", { chat_id: config.telegramChannelId, text, disable_web_page_preview: true });
-  }
+  const tg = (method, payload) => telegramApi(config.telegramToken, method, payload);
+  const postDeps = { config, generateText, researchText };
 
   async function writeAndPublish(chatId, topic, mode) {
     const statusText = mode === "quick" ? "SubQ пишет пост…" : "SubQ исследует тему и пишет пост…";
     const status = await tg("sendMessage", { chat_id: chatId, text: statusText });
     try {
-      const post = await generatePost(topic, mode);
-      await publish(post);
+      const post = await generateChannelPost(postDeps, topic, mode);
+      await publishToChannel(config, post);
       await tg("editMessageText", {
         chat_id: chatId,
         message_id: status.message_id,
@@ -158,8 +129,8 @@ export function createTelegram({ config, generateText, researchText }) {
       return res.status(401).json({ error: "unauthorized" });
     }
     try {
-      const post = await generatePost("", "auto");
-      await publish(post);
+      const post = await generateChannelPost(postDeps, "", "auto");
+      await publishToChannel(config, post);
       res.json({ ok: true, posted: post });
     } catch (error) {
       res.status(502).json({ error: error.message });
@@ -175,7 +146,7 @@ export function createTelegram({ config, generateText, researchText }) {
       return res.status(400).json({ error: "Нужны TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET и PUBLIC_BASE_URL" });
     }
     try {
-      const me = await tg("getMe");
+      const me = await tg("getMe", {});
       const result = await tg("setWebhook", {
         url: `${config.publicBaseUrl}/telegram/webhook`,
         secret_token: config.telegramSecret,
@@ -193,8 +164,8 @@ export function createTelegram({ config, generateText, researchText }) {
       return res.status(401).json({ error: "unauthorized" });
     }
     try {
-      const me = await tg("getMe");
-      const webhook = await tg("getWebhookInfo");
+      const me = await tg("getMe", {});
+      const webhook = await tg("getWebhookInfo", {});
       res.json({
         bot: me.username,
         webhook: {

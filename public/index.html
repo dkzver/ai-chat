@@ -23,10 +23,28 @@
       </section>
 
       <form id="form" class="composer">
-        <textarea id="input" rows="1" placeholder="Напишите сообщение…" autocomplete="off"></textarea>
+        <div class="composer__field">
+          <textarea id="input" rows="1" placeholder="Напишите сообщение…" autocomplete="off"></textarea>
+          <div class="publish" id="publish-mode" hidden>
+            <label class="publish__toggle">
+              <input type="checkbox" id="publish-toggle" />
+              <span>Публиковать</span>
+            </label>
+            <div class="publish__options" id="publish-options" hidden>
+              <select id="publish-target" class="publish__target" aria-label="Куда публиковать"></select>
+              <input
+                type="password"
+                id="publish-secret"
+                class="publish__secret"
+                placeholder="Пароль публикации"
+                autocomplete="off"
+              />
+            </div>
+          </div>
+        </div>
         <button id="send" class="btn" type="submit">Отправить</button>
       </form>
-      <p class="hint">Enter — отправить · Shift+Enter — новая строка</p>
+      <p class="hint">Enter — отправить · Shift+Enter — новая строка · с галочкой текст считается темой поста для канала</p>
     </main>
     <script src="/app.js" type="module"></script>
   </body>

@@ -1,7 +1,9 @@
 import express from "express";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createTelegram } from "./telegram.js";
+import { createTelegram, publishToChannel, safeEqual } from "./telegram.js";
+import { generateChannelPost, splitRedditPost } from "./post.js";
+import { postToReddit } from "./reddit.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -25,7 +27,11 @@ function loadConfig() {
 
   const telegramToken = (process.env.TELEGRAM_BOT_TOKEN || "").trim();
   const telegramSecret = (process.env.TELEGRAM_WEBHOOK_SECRET || "").trim();
-  const telegramChannelId = (process.env.TELEGRAM_CHANNEL_ID || "").trim();
+  const telegramChannelIds = (process.env.TELEGRAM_CHANNEL_ID || "")
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean);
+  const telegramChannelId = telegramChannelIds[0] || "";
   const telegramAdminId = (process.env.TELEGRAM_ADMIN_ID || "").trim();
   const channelPrompt = (
     process.env.CHANNEL_PROMPT ||
@@ -33,6 +39,17 @@ function loadConfig() {
   ).trim();
   const cronSecret = (process.env.CRON_SECRET || "").trim();
   const publicBaseUrl = (process.env.PUBLIC_BASE_URL || "").trim().replace(/\/+$/, "");
+  const webPublishSecret = (process.env.WEB_PUBLISH_SECRET || "").trim();
+
+  const redditClientId = (process.env.REDDIT_CLIENT_ID || "").trim();
+  const redditClientSecret = (process.env.REDDIT_CLIENT_SECRET || "").trim();
+  const redditUsername = (process.env.REDDIT_USERNAME || "").trim();
+  const redditPassword = (process.env.REDDIT_PASSWORD || "").trim();
+  const redditUserAgent = (process.env.REDDIT_USER_AGENT || `ai-chat/1.0 (by u/${redditUsername || "unknown"})`).trim();
+  const redditSubreddits = (process.env.REDDIT_SUBREDDITS || "")
+    .split(",")
+    .map((value) => value.trim().replace(/^r\//, ""))
+    .filter(Boolean);
 
   return {
     apiKey,
@@ -40,11 +57,19 @@ function loadConfig() {
     baseUrl,
     telegramToken,
     telegramSecret,
+    telegramChannelIds,
     telegramChannelId,
     telegramAdminId,
     channelPrompt,
     cronSecret,
     publicBaseUrl,
+    webPublishSecret,
+    redditClientId,
+    redditClientSecret,
+    redditUsername,
+    redditPassword,
+    redditUserAgent,
+    redditSubreddits,
   };
 }
 
@@ -192,7 +217,7 @@ app.get("/healthz", (_req, res) => {
 });
 
 app.get("/api/config", (_req, res) => {
-  res.json({ provider: "subq", model: config.model });
+  res.json({ provider: "subq", model: config.model, canPublish: Boolean(config.webPublishSecret) });
 });
 
 app.post("/api/chat", async (req, res) => {
@@ -243,6 +268,65 @@ app.post("/api/telegram/setup", telegram.setup);
 app.get("/api/telegram/info", telegram.info);
 app.post("/api/cron/post", telegram.cronPost);
 
+app.get("/api/targets", (_req, res) => {
+  const targets = [];
+  if (config.telegramToken) {
+    config.telegramChannelIds.forEach((channelId, index) => {
+      const label = channelId.startsWith("@") ? channelId : `канал ${index + 1}`;
+      targets.push({ id: `telegram:${index}`, platform: "telegram", label: `Telegram · ${label}` });
+    });
+  }
+  const redditConfigured =
+    config.redditClientId && config.redditClientSecret && config.redditUsername && config.redditPassword;
+  if (redditConfigured) {
+    config.redditSubreddits.forEach((subreddit, index) => {
+      targets.push({ id: `reddit:${index}`, platform: "reddit", label: `Reddit · r/${subreddit}` });
+    });
+  }
+  res.json({ targets, canPublish: Boolean(config.webPublishSecret) });
+});
+
+app.post("/api/publish", async (req, res) => {
+  if (!config.webPublishSecret) {
+    return res.status(503).json({ error: "Публикация из веба не настроена (WEB_PUBLISH_SECRET)" });
+  }
+  const auth = req.get("Authorization") || "";
+  if (!safeEqual(auth, `Bearer ${config.webPublishSecret}`)) {
+    return res.status(401).json({ error: "Неверный пароль публикации" });
+  }
+  const topic = typeof req.body?.topic === "string" ? req.body.topic.trim() : "";
+  if (!topic) {
+    return res.status(400).json({ error: "topic обязателен" });
+  }
+  const mode = req.body?.mode === "quick" ? "quick" : req.body?.mode === "deep" ? "deep" : "auto";
+  const target = typeof req.body?.target === "string" ? req.body.target : "";
+  const [platform, rawIndex] = target.split(":");
+  const index = Number.parseInt(rawIndex, 10) || 0;
+  const deps = { config, generateText, researchText };
+
+  try {
+    if (platform === "telegram") {
+      const channelId = config.telegramChannelIds[index];
+      if (!channelId) throw new Error("Telegram-канал не найден");
+      const post = await generateChannelPost(deps, topic, mode, "telegram");
+      await publishToChannel(config, post, channelId);
+      return res.json({ ok: true, platform: "telegram", post });
+    }
+    if (platform === "reddit") {
+      const subreddit = config.redditSubreddits[index];
+      if (!subreddit) throw new Error("Reddit-сообщество не найдено");
+      const post = await generateChannelPost(deps, topic, mode, "reddit");
+      const { title, body } = splitRedditPost(post);
+      const url = await postToReddit(config, subreddit, title, body);
+      return res.json({ ok: true, platform: "reddit", title, post: body, url });
+    }
+    return res.status(400).json({ error: "Неизвестная цель публикации" });
+  } catch (error) {
+    console.error("[publish]", error.message);
+    res.status(502).json({ error: error.message });
+  }
+});
+
 app.use((error, _req, res, _next) => {
   if (error?.type === "entity.parse.failed") {
     return res.status(400).json({ error: "Некорректный JSON в теле запроса" });
@@ -256,4 +340,5 @@ app.listen(port, () => {
   console.log(`AI Chat запущен: http://localhost:${port}`);
   console.log(`SubQ · модель: ${config.model}`);
   console.log(`Telegram: ${config.telegramToken ? "подключён" : "не настроен"}`);
+  console.log(`Публикация из веба: ${config.webPublishSecret ? "включена" : "выключена"}`);
 });

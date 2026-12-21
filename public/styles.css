@@ -196,6 +196,69 @@ textarea:focus-visible {
   text-align: center;
 }
 
+.composer__field {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.publish {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.publish__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.publish__toggle input {
+  accent-color: var(--accent);
+}
+
+.publish__options {
+  display: flex;
+  flex: 1;
+  gap: 8px;
+  min-width: 0;
+}
+
+.publish__target,
+.publish__secret {
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+}
+
+.publish__target {
+  flex: 0 1 auto;
+  max-width: 50%;
+}
+
+.publish__secret {
+  flex: 1;
+  min-width: 120px;
+}
+
+.publish__target:focus-visible,
+.publish__secret:focus-visible {
+  border-color: var(--accent);
+}
+
 @keyframes blink {
   to {
     visibility: hidden;
