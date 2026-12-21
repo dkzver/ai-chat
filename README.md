@@ -20,6 +20,7 @@
 | --------------- | ----------- | --------------------------------------------------------------- |
 | `AI_PROVIDER`   | нет         | Провайдер по умолчанию: `subq`, `openrouter` или `nvidia`        |
 | `SUBQ_API_KEY`  | для `subq`  | API-ключ из https://console.subq.ai/api-keys                    |
+| `SUBQ_API_KEY_2…5` | нет      | Дополнительные аккаунты SubQ (в селекторе: `subq-2`…`subq-5`)   |
 | `OPENROUTER_API_KEY` | для `openrouter` | API-ключ из https://openrouter.ai/keys                   |
 | `NVIDIA_API_KEY`| для `nvidia`| API-ключ из https://build.nvidia.com                             |
 | `AI_MODEL`      | нет         | Модель: по умолчанию `subq-savant-1.4`, `nvidia/nemotron-3.5-lightning` (OpenRouter) или `nvidia/nemotron-3.5-lightning-30b-a3b` (NVIDIA) |

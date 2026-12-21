@@ -38,13 +38,25 @@ function loadProviders() {
   const globalBaseUrl = (process.env.AI_BASE_URL || "").trim().replace(/\/+$/, "");
   const globalMaxTokens = Number.parseInt(process.env.AI_MAX_TOKENS || "", 10);
 
-  const providers = {};
-  for (const [id, preset] of Object.entries(PROVIDERS)) {
+  // Список провайдеров: SubQ (основной + дополнительные аккаунты) и OpenRouter/NVIDIA.
+  const entries = [];
+  const subqKey = (process.env.SUBQ_API_KEY || "").trim();
+  if (subqKey) entries.push({ id: "subq", envPrefix: "SUBQ", apiKey: subqKey, preset: PROVIDERS.subq });
+  for (let n = 2; n <= 5; n++) {
+    const extraKey = (process.env[`SUBQ_API_KEY_${n}`] || "").trim();
+    if (extraKey) entries.push({ id: `subq-${n}`, envPrefix: `SUBQ${n}`, apiKey: extraKey, preset: PROVIDERS.subq });
+  }
+  for (const id of ["openrouter", "nvidia"]) {
+    const preset = PROVIDERS[id];
     const apiKey = (process.env[preset.keyEnv] || "").trim();
-    if (!apiKey) continue;
+    if (apiKey) entries.push({ id, envPrefix: id.toUpperCase(), apiKey, preset });
+  }
 
-    const envPrefix = id.toUpperCase();
-    const isDefault = !requested ? Object.keys(providers).length === 0 : requested === id;
+  const providers = {};
+  let firstId = "";
+  for (const { id, envPrefix, apiKey, preset } of entries) {
+    const isDefault = requested ? requested === id : !firstId;
+    if (!firstId) firstId = id;
     const model =
       (process.env[`${envPrefix}_MODEL`] || "").trim() ||
       (isDefault ? globalModel : "") ||
@@ -56,18 +68,18 @@ function loadProviders() {
     const providerMaxTokens = Number.parseInt(process.env[`${envPrefix}_MAX_TOKENS`] || "", 10);
     const maxTokens = [providerMaxTokens, isDefault ? globalMaxTokens : NaN]
       .find((value) => Number.isFinite(value) && value > 0) ||
-      (id === "subq" ? 0 : 8192);
+      (id === "subq" || id.startsWith("subq-") ? 0 : 8192);
 
-    providers[id] = { id, apiKey, model, baseUrl, maxTokens, supportsResearch: id === "subq" };
+    providers[id] = { id, apiKey, model, baseUrl, maxTokens, supportsResearch: id === "subq" || id.startsWith("subq-") };
   }
 
   const ids = Object.keys(providers);
   if (ids.length === 0) {
     throw new Error(
-      "Не задан ни один API-ключ: нужен SUBQ_API_KEY, OPENROUTER_API_KEY или NVIDIA_API_KEY",
+      "Не задан ни один API-ключ: нужен SUBQ_API_KEY, SUBQ_API_KEY_2, OPENROUTER_API_KEY или NVIDIA_API_KEY",
     );
   }
-  const defaultProvider = requested && providers[requested] ? requested : ids[0];
+  const defaultProvider = requested && providers[requested] ? requested : firstId;
   return { providers, defaultProvider };
 }
 
