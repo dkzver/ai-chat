@@ -70,7 +70,14 @@ function loadProviders() {
       .find((value) => Number.isFinite(value) && value > 0) ||
       (id === "subq" || id.startsWith("subq-") ? 0 : 8192);
 
-    providers[id] = { id, apiKey, model, baseUrl, maxTokens, supportsResearch: id === "subq" || id.startsWith("subq-") };
+    providers[id] = {
+      id,
+      apiKey,
+      model,
+      baseUrl,
+      maxTokens,
+      supportsResearch: id === "subq" || id.startsWith("subq-") || id === "openrouter",
+    };
   }
 
   const ids = Object.keys(providers);
@@ -199,8 +206,38 @@ async function generateText(provider, system, user) {
 }
 
 async function researchText(provider, instructions, input) {
+  if (provider.id === "openrouter") {
+    const payload = {
+      model: provider.model,
+      messages: [
+        { role: "system", content: instructions },
+        { role: "user", content: input },
+      ],
+      plugins: [
+        {
+          id: "web",
+          max_results: 5,
+          search_prompt: "Результаты веб-поиска ниже. Используй факты из них, не вставляй markdown-разметку и ссылки.",
+        },
+      ],
+    };
+    if (provider.maxTokens) payload.max_tokens = provider.maxTokens;
+
+    const response = await fetch(`${provider.baseUrl}/chat/completions`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${provider.apiKey}`,
+      },
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) throw new Error(await readErrorMessage(provider, response));
+    const data = await response.json();
+    return (data.choices?.[0]?.message?.content || "").trim();
+  }
+
   if (!provider.supportsResearch) {
-    throw new Error(`Веб-поиск доступен только у SubQ, а выбран ${provider.id}`);
+    throw new Error(`Веб-поиск недоступен для провайдера ${provider.id}`);
   }
   const response = await fetch(`${provider.baseUrl}/responses`, {
     method: "POST",
@@ -421,6 +458,37 @@ app.post("/api/publish", async (req, res) => {
     return res.status(400).json({ error: "Неизвестная цель публикации" });
   } catch (error) {
     console.error("[publish]", error.message);
+    res.status(502).json({ error: error.message });
+  }
+});
+
+app.post("/api/research", async (req, res) => {
+  if (!config.webPublishSecret) {
+    return res.status(503).json({ error: "Не настроено (WEB_PUBLISH_SECRET)" });
+  }
+  const auth = req.get("Authorization") || "";
+  if (!safeEqual(auth, `Bearer ${config.webPublishSecret}`)) {
+    return res.status(401).json({ error: "Неверный пароль" });
+  }
+  const topic = typeof req.body?.topic === "string" ? req.body.topic.trim() : "";
+  if (!topic) {
+    return res.status(400).json({ error: "topic обязателен" });
+  }
+  let provider;
+  try {
+    provider = getProvider(config, req.body?.provider);
+  } catch (error) {
+    return res.status(400).json({ error: error.message });
+  }
+  try {
+    const text = await researchText(
+      provider,
+      "Ты аналитик. Исследуй тему, используя веб-поиск, если он доступен. Отвечай кратко и по делу, без markdown.",
+      `Тема: ${topic}. Найди актуальные факты и кратко перечисли ключевое.`,
+    );
+    res.json({ ok: true, provider: provider.id, text });
+  } catch (error) {
+    console.error("[research]", error.message);
     res.status(502).json({ error: error.message });
   }
 });
