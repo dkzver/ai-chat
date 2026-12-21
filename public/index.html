@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AI Chat</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <main class="chat">
+      <header class="chat__header">
+        <div>
+          <h1>AI Chat</h1>
+          <p id="model-badge" class="badge" hidden></p>
+        </div>
+        <button id="clear" class="btn btn--ghost" type="button">Очистить</button>
+      </header>
+
+      <section id="messages" class="messages" aria-live="polite">
+        <div class="empty" id="empty">
+          <p>Напишите сообщение, чтобы начать диалог.</p>
+        </div>
+      </section>
+
+      <form id="form" class="composer">
+        <textarea id="input" rows="1" placeholder="Напишите сообщение…" autocomplete="off"></textarea>
+        <button id="send" class="btn" type="submit">Отправить</button>
+      </form>
+      <p class="hint">Enter — отправить · Shift+Enter — новая строка</p>
+    </main>
+    <script src="/app.js" type="module"></script>
+  </body>
+</html>
