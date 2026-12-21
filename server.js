@@ -1,6 +1,7 @@
 import express from "express";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { createTelegram } from "./telegram.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -22,7 +23,29 @@ function loadConfig() {
   const model = (process.env.AI_MODEL || DEFAULT_MODEL).trim();
   const baseUrl = (process.env.AI_BASE_URL || SUBQ_BASE_URL).trim().replace(/\/+$/, "");
 
-  return { apiKey, model, baseUrl };
+  const telegramToken = (process.env.TELEGRAM_BOT_TOKEN || "").trim();
+  const telegramSecret = (process.env.TELEGRAM_WEBHOOK_SECRET || "").trim();
+  const telegramChannelId = (process.env.TELEGRAM_CHANNEL_ID || "").trim();
+  const telegramAdminId = (process.env.TELEGRAM_ADMIN_ID || "").trim();
+  const channelPrompt = (
+    process.env.CHANNEL_PROMPT ||
+    "Канал про AI-технологии. Короткие посты (200–800 символов), только по теме, без воды, без юмора, без приветствий и кликбейта. Пиши по-русски, без markdown-разметки."
+  ).trim();
+  const cronSecret = (process.env.CRON_SECRET || "").trim();
+  const publicBaseUrl = (process.env.PUBLIC_BASE_URL || "").trim().replace(/\/+$/, "");
+
+  return {
+    apiKey,
+    model,
+    baseUrl,
+    telegramToken,
+    telegramSecret,
+    telegramChannelId,
+    telegramAdminId,
+    channelPrompt,
+    cronSecret,
+    publicBaseUrl,
+  };
 }
 
 function normalizeMessages(input) {
@@ -59,6 +82,54 @@ async function readErrorMessage(response) {
   }
   detail = String(detail).slice(0, 500).trim();
   return `SubQ API ответил ${response.status}${detail ? `: ${detail}` : ""}`;
+}
+
+async function generateText(system, user) {
+  const response = await fetch(`${config.baseUrl}/chat/completions`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${config.apiKey}`,
+    },
+    body: JSON.stringify({
+      model: config.model,
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content: user },
+      ],
+    }),
+  });
+  if (!response.ok) throw new Error(await readErrorMessage(response));
+  const data = await response.json();
+  return (data.choices?.[0]?.message?.content || "").trim();
+}
+
+async function researchText(instructions, input) {
+  const response = await fetch(`${config.baseUrl}/responses`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${config.apiKey}`,
+    },
+    body: JSON.stringify({
+      model: config.model,
+      instructions,
+      input,
+      reasoning: { effort: "max" },
+      tools: [{ type: "web_search_preview" }],
+    }),
+  });
+  if (!response.ok) throw new Error(await readErrorMessage(response));
+  const data = await response.json();
+  const messages = (data.output || []).filter((item) => item.type === "message");
+  const text = (messages.at(-1)?.content || [])
+    .filter((part) => part.type === "output_text")
+    .map((part) => part.text)
+    .join("")
+    .trim();
+  const searches = (data.output || []).filter((item) => item.type === "web_search_call").length;
+  if (searches) console.log(`[research] веб-поисков: ${searches}`);
+  return text;
 }
 
 async function openSubqStream(messages) {
@@ -165,6 +236,13 @@ app.post("/api/chat", async (req, res) => {
   }
 });
 
+const telegram = createTelegram({ config, generateText, researchText });
+
+app.post("/telegram/webhook", telegram.webhook);
+app.post("/api/telegram/setup", telegram.setup);
+app.get("/api/telegram/info", telegram.info);
+app.post("/api/cron/post", telegram.cronPost);
+
 app.use((error, _req, res, _next) => {
   if (error?.type === "entity.parse.failed") {
     return res.status(400).json({ error: "Некорректный JSON в теле запроса" });
@@ -177,4 +255,5 @@ const port = Number(process.env.PORT) || 3002;
 app.listen(port, () => {
   console.log(`AI Chat запущен: http://localhost:${port}`);
   console.log(`SubQ · модель: ${config.model}`);
+  console.log(`Telegram: ${config.telegramToken ? "подключён" : "не настроен"}`);
 });

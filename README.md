@@ -58,6 +58,53 @@ node --env-file=.env server.js
 `render.yaml` создаёт web-сервис на бесплатном плане. На free-плане Render
 «засыпает» после простоя и первый запрос после этого может занять ~30–60 секунд.
 
+## Telegram-канал
+
+Бот ведёт канал: вы присылаете тему в личку боту, SubQ пишет короткий пост и публикует его в канале. Для проверки фактов используется Responses API SubQ со встроенным веб-поиском (`web_search_preview`) — модель ищет в интернете только когда это нужно.
+
+### Настройка
+
+1. Создайте бота у [@BotFather](https://t.me/BotFather) (`/newbot`) и получите токен.
+2. Добавьте бота **администратором** в канал с правом публикации сообщений.
+3. Заполните переменные: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET` (случайная строка), `TELEGRAM_CHANNEL_ID` (`@username` или `-100...`), `TELEGRAM_ADMIN_ID` (ваш Telegram ID), `CRON_SECRET`, `PUBLIC_BASE_URL`.
+4. После деплоя установите webhook:
+
+```bash
+curl -X POST https://<ваш-сервис>.onrender.com/api/telegram/setup \
+  -H "Authorization: Bearer $CRON_SECRET"
+```
+
+Проверить статус: `GET /api/telegram/info` с тем же заголовком.
+
+### Команды бота
+
+- обычный текст или `/post <тема>` — SubQ пишет пост и публикует его в канал (при необходимости с веб-поиском);
+- `/deep <тема>` — обязательно провести исследование в интернете;
+- `/quick <тема>` — быстро, без веб-поиска;
+- `/id` — показать ваш Telegram ID;
+- `/help` — справка.
+
+Только `TELEGRAM_ADMIN_ID` может управлять ботом.
+
+### Автопостинг по расписанию
+
+`POST /api/cron/post` с заголовком `Authorization: Bearer <CRON_SECRET>` генерирует и публикует пост на свободную тему. Его можно дёргать внешним cron (cron-job.org, GitHub Actions). Пример для GitHub Actions:
+
+```yaml
+on:
+  schedule:
+    - cron: "0 */6 * * *"
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    steps:
+      - run: >
+          curl -fsS -X POST https://<ваш-сервис>.onrender.com/api/cron/post
+          -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}"
+```
+
+На free-плане Render сервис засыпает без трафика, поэтому первый запрос после простоя может занять ~30–60 секунд.
+
 ## API
 
 ### `GET /api/config`
