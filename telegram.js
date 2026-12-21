@@ -31,7 +31,8 @@ export async function publishToChannel(config, text, channelId = config.telegram
 export function createTelegram({ config, generateText, researchText }) {
   const isAdmin = (userId) => Boolean(config.telegramAdminId) && String(userId) === config.telegramAdminId;
   const tg = (method, payload) => telegramApi(config.telegramToken, method, payload);
-  const postDeps = { config, generateText, researchText };
+  const provider = config.providers[config.defaultProvider];
+  const postDeps = { config, provider, generateText, researchText };
 
   async function writeAndPublish(chatId, topic, mode) {
     const statusText = mode === "quick" ? "SubQ пишет пост…" : "SubQ исследует тему и пишет пост…";

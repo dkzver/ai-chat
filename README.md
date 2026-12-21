@@ -13,9 +13,12 @@
 
 ## Переменные окружения
 
+Можно включить несколько провайдеров одновременно: каждый активируется своим API-ключом,
+а в интерфейсе появляется выбор модели. `AI_PROVIDER` задаёт провайдера по умолчанию.
+
 | Переменная      | Обязательно | Описание                                                        |
 | --------------- | ----------- | --------------------------------------------------------------- |
-| `AI_PROVIDER`   | нет         | `subq` (по умолчанию), `openrouter` или `nvidia`                |
+| `AI_PROVIDER`   | нет         | Провайдер по умолчанию: `subq`, `openrouter` или `nvidia`        |
 | `SUBQ_API_KEY`  | для `subq`  | API-ключ из https://console.subq.ai/api-keys                    |
 | `OPENROUTER_API_KEY` | для `openrouter` | API-ключ из https://openrouter.ai/keys                   |
 | `NVIDIA_API_KEY`| для `nvidia`| API-ключ из https://build.nvidia.com                             |

@@ -4,6 +4,7 @@ const inputEl = document.getElementById("input");
 const sendEl = document.getElementById("send");
 const clearEl = document.getElementById("clear");
 const badgeEl = document.getElementById("model-badge");
+const providerSelect = document.getElementById("provider-select");
 const publishMode = document.getElementById("publish-mode");
 const publishToggle = document.getElementById("publish-toggle");
 const publishOptions = document.getElementById("publish-options");
@@ -17,24 +18,47 @@ fetch("/api/config")
   .then((response) => (response.ok ? response.json() : null))
   .then((config) => {
     if (!config) return;
-    badgeEl.textContent = `${config.provider} · ${config.model}`;
-    badgeEl.hidden = false;
+    const providers = config.providers || [];
+    for (const provider of providers) {
+      const option = document.createElement("option");
+      option.value = provider.id;
+      option.textContent = `${provider.id} · ${provider.model}`;
+      providerSelect.appendChild(option);
+    }
+    const saved = localStorage.getItem("provider");
+    providerSelect.value = providers.some((p) => p.id === saved) ? saved : config.defaultProvider;
+    providerSelect.hidden = providers.length < 2;
+    updateBadge();
+
+    if (config.canPublish) {
+      fetch("/api/targets")
+        .then((response) => (response.ok ? response.json() : null))
+        .then((data) => {
+          if (!data || !data.canPublish || !data.targets?.length) return;
+          for (const target of data.targets) {
+            const option = document.createElement("option");
+            option.value = target.id;
+            option.textContent = target.label;
+            publishTarget.appendChild(option);
+          }
+          publishMode.hidden = false;
+        })
+        .catch(() => {});
+    }
   })
   .catch(() => {});
 
-fetch("/api/targets")
-  .then((response) => (response.ok ? response.json() : null))
-  .then((data) => {
-    if (!data || !data.canPublish || !data.targets?.length) return;
-    for (const target of data.targets) {
-      const option = document.createElement("option");
-      option.value = target.id;
-      option.textContent = target.label;
-      publishTarget.appendChild(option);
-    }
-    publishMode.hidden = false;
-  })
-  .catch(() => {});
+function updateBadge() {
+  const option = providerSelect.selectedOptions[0];
+  if (!option) return;
+  badgeEl.textContent = option.textContent;
+  badgeEl.hidden = false;
+}
+
+providerSelect.addEventListener("change", () => {
+  localStorage.setItem("provider", providerSelect.value);
+  updateBadge();
+});
 
 function scrollToBottom() {
   messagesEl.scrollTop = messagesEl.scrollHeight;
@@ -115,7 +139,7 @@ async function sendMessage(text) {
     const response = await fetch("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ messages: history }),
+      body: JSON.stringify({ messages: history, provider: providerSelect.value }),
     });
 
     if (!response.ok) {
@@ -163,7 +187,7 @@ async function publishPost(text) {
     const response = await fetch("/api/publish", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${secret}` },
-      body: JSON.stringify({ topic: text, target: publishTarget.value }),
+      body: JSON.stringify({ topic: text, target: publishTarget.value, provider: providerSelect.value }),
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);

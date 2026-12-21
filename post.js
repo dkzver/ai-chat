@@ -10,15 +10,15 @@ const REDDIT_PROMPT = `Ты — автор постов для Reddit. Перв�
  * mode: "auto" (исследовать, если нужно) | "deep" (обязательно искать в вебе) | "quick" (без веб-поиска)
  * platform: "telegram" | "reddit"
  */
-export async function generateChannelPost({ config, generateText, researchText }, topic, mode = "auto", platform = "telegram") {
+export async function generateChannelPost({ config, provider, generateText, researchText }, topic, mode = "auto", platform = "telegram") {
   const systemPrompt = platform === "reddit" ? REDDIT_PROMPT : TELEGRAM_PROMPT;
   const topicLine = topic || "придумай сам интересную тему в рамках канала";
   const style = `Стиль канала: ${config.channelPrompt}`;
   const quickPrompt = [style, `Тема: ${topicLine}`, "Напиши один готовый пост."].join("\n");
 
   if (mode === "quick") {
-    const text = await generateText(systemPrompt, quickPrompt);
-    if (!text) throw new Error("SubQ вернул пустой ответ");
+    const text = await generateText(provider, systemPrompt, quickPrompt);
+    if (!text) throw new Error("Модель вернула пустой ответ");
     return text.slice(0, MAX_MESSAGE_LENGTH);
   }
 
@@ -31,17 +31,17 @@ export async function generateChannelPost({ config, generateText, researchText }
     "Напиши один готовый пост.",
   ].join("\n");
 
-  if (config.supportsResearch) {
+  if (provider?.supportsResearch) {
     try {
-      const text = await researchText(instructions, input);
+      const text = await researchText(provider, instructions, input);
       if (text) return text.slice(0, MAX_MESSAGE_LENGTH);
     } catch (error) {
       console.error("[post] research failed, fallback to chat:", error.message);
     }
   }
 
-  const text = await generateText(systemPrompt, quickPrompt);
-  if (!text) throw new Error("SubQ вернул пустой ответ");
+  const text = await generateText(provider, systemPrompt, quickPrompt);
+  if (!text) throw new Error("Модель вернула пустой ответ");
   return text.slice(0, MAX_MESSAGE_LENGTH);
 }
 

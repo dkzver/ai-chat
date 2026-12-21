@@ -7,24 +7,23 @@ import { postToReddit } from "./reddit.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-/** SubQ API: ключ и лимиты — https://console.subq.ai, документация — https://docs.subq.ai */
-const SUBQ_BASE_URL = "https://api.subq.ai/v1";
-const DEFAULT_MODEL = "subq-savant-1.4";
-
-/** Провайдеры: ключ берётся из keyEnv, модель по умолчанию — из defaultModel. */
+/**
+ * Провайдеры LLM. Каждый включается своим API-ключом:
+ * - subq       SUBQ_API_KEY       https://console.subq.ai  (есть веб-поиск для исследований)
+ * - openrouter OPENROUTER_API_KEY https://openrouter.ai/keys
+ * - nvidia     NVIDIA_API_KEY     https://build.nvidia.com
+ */
 const PROVIDERS = {
-  subq: { baseUrl: SUBQ_BASE_URL, keyEnv: "SUBQ_API_KEY", defaultModel: DEFAULT_MODEL, hint: "получите ключ на https://console.subq.ai" },
+  subq: { baseUrl: "https://api.subq.ai/v1", keyEnv: "SUBQ_API_KEY", defaultModel: "subq-savant-1.4" },
   openrouter: {
     baseUrl: "https://openrouter.ai/api/v1",
     keyEnv: "OPENROUTER_API_KEY",
     defaultModel: "nvidia/nemotron-3.5-lightning",
-    hint: "получите ключ на https://openrouter.ai/keys",
   },
   nvidia: {
     baseUrl: "https://integrate.api.nvidia.com/v1",
     keyEnv: "NVIDIA_API_KEY",
     defaultModel: "nvidia/nemotron-3.5-lightning-30b-a3b",
-    hint: "получите ключ на https://build.nvidia.com",
   },
 };
 
@@ -33,23 +32,48 @@ const MAX_MESSAGES = 100;
 const MAX_CHARS_PER_MESSAGE = 32_000;
 const MAX_TOTAL_CHARS = 200_000;
 
+function loadProviders() {
+  const requested = (process.env.AI_PROVIDER || "").trim().toLowerCase();
+  const globalModel = (process.env.AI_MODEL || "").trim();
+  const globalBaseUrl = (process.env.AI_BASE_URL || "").trim().replace(/\/+$/, "");
+
+  const providers = {};
+  for (const [id, preset] of Object.entries(PROVIDERS)) {
+    const apiKey = (process.env[preset.keyEnv] || "").trim();
+    if (!apiKey) continue;
+
+    const envPrefix = id.toUpperCase();
+    const isDefault = !requested ? Object.keys(providers).length === 0 : requested === id;
+    const model =
+      (process.env[`${envPrefix}_MODEL`] || "").trim() ||
+      (isDefault ? globalModel : "") ||
+      preset.defaultModel;
+    const baseUrl =
+      (process.env[`${envPrefix}_BASE_URL`] || "").trim().replace(/\/+$/, "") ||
+      (isDefault ? globalBaseUrl : "") ||
+      preset.baseUrl;
+
+    providers[id] = { id, apiKey, model, baseUrl, supportsResearch: id === "subq" };
+  }
+
+  const ids = Object.keys(providers);
+  if (ids.length === 0) {
+    throw new Error(
+      "Не задан ни один API-ключ: нужен SUBQ_API_KEY, OPENROUTER_API_KEY или NVIDIA_API_KEY",
+    );
+  }
+  const defaultProvider = requested && providers[requested] ? requested : ids[0];
+  return { providers, defaultProvider };
+}
+
+function getProvider(config, id) {
+  const provider = config.providers[id || config.defaultProvider];
+  if (!provider) throw new Error(`Провайдер "${id}" не настроен`);
+  return provider;
+}
+
 function loadConfig() {
-  const provider = (process.env.AI_PROVIDER || "subq").trim().toLowerCase();
-  const preset = PROVIDERS[provider];
-  if (!preset) {
-    throw new Error(`AI_PROVIDER: неизвестный провайдер "${provider}". Поддерживаются: ${Object.keys(PROVIDERS).join(", ")}`);
-  }
-
-  const apiKey = (process.env[preset.keyEnv] || "").trim();
-  if (!apiKey) {
-    throw new Error(`${preset.keyEnv} не задан (${preset.hint})`);
-  }
-
-  const model = (process.env.AI_MODEL || preset.defaultModel).trim();
-  if (!model) {
-    throw new Error("AI_MODEL не задан");
-  }
-  const baseUrl = (process.env.AI_BASE_URL || preset.baseUrl).trim().replace(/\/+$/, "");
+  const { providers, defaultProvider } = loadProviders();
 
   const telegramToken = (process.env.TELEGRAM_BOT_TOKEN || "").trim();
   const telegramSecret = (process.env.TELEGRAM_WEBHOOK_SECRET || "").trim();
@@ -78,11 +102,8 @@ function loadConfig() {
     .filter(Boolean);
 
   return {
-    provider,
-    supportsResearch: provider === "subq",
-    apiKey,
-    model,
-    baseUrl,
+    providers,
+    defaultProvider,
     telegramToken,
     telegramSecret,
     telegramChannelIds,
@@ -120,7 +141,7 @@ function normalizeMessages(input) {
   return messages;
 }
 
-async function readErrorMessage(response) {
+async function readErrorMessage(provider, response) {
   let detail = "";
   try {
     const text = await response.text();
@@ -134,45 +155,48 @@ async function readErrorMessage(response) {
     // ignore body read errors
   }
   detail = String(detail).slice(0, 500).trim();
-  return `SubQ API ответил ${response.status}${detail ? `: ${detail}` : ""}`;
+  return `API ${provider.id} ответил ${response.status}${detail ? `: ${detail}` : ""}`;
 }
 
-async function generateText(system, user) {
-  const response = await fetch(`${config.baseUrl}/chat/completions`, {
+async function generateText(provider, system, user) {
+  const response = await fetch(`${provider.baseUrl}/chat/completions`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${config.apiKey}`,
+      Authorization: `Bearer ${provider.apiKey}`,
     },
     body: JSON.stringify({
-      model: config.model,
+      model: provider.model,
       messages: [
         { role: "system", content: system },
         { role: "user", content: user },
       ],
     }),
   });
-  if (!response.ok) throw new Error(await readErrorMessage(response));
+  if (!response.ok) throw new Error(await readErrorMessage(provider, response));
   const data = await response.json();
   return (data.choices?.[0]?.message?.content || "").trim();
 }
 
-async function researchText(instructions, input) {
-  const response = await fetch(`${config.baseUrl}/responses`, {
+async function researchText(provider, instructions, input) {
+  if (!provider.supportsResearch) {
+    throw new Error(`Веб-поиск доступен только у SubQ, а выбран ${provider.id}`);
+  }
+  const response = await fetch(`${provider.baseUrl}/responses`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${config.apiKey}`,
+      Authorization: `Bearer ${provider.apiKey}`,
     },
     body: JSON.stringify({
-      model: config.model,
+      model: provider.model,
       instructions,
       input,
       reasoning: { effort: "max" },
       tools: [{ type: "web_search_preview" }],
     }),
   });
-  if (!response.ok) throw new Error(await readErrorMessage(response));
+  if (!response.ok) throw new Error(await readErrorMessage(provider, response));
   const data = await response.json();
   const messages = (data.output || []).filter((item) => item.type === "message");
   const text = (messages.at(-1)?.content || [])
@@ -185,17 +209,17 @@ async function researchText(instructions, input) {
   return text;
 }
 
-async function openSubqStream(messages) {
-  const response = await fetch(`${config.baseUrl}/chat/completions`, {
+async function openChatStream(provider, messages) {
+  const response = await fetch(`${provider.baseUrl}/chat/completions`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       Accept: "text/event-stream",
-      Authorization: `Bearer ${config.apiKey}`,
+      Authorization: `Bearer ${provider.apiKey}`,
     },
-    body: JSON.stringify({ model: config.model, messages, stream: true }),
+    body: JSON.stringify({ model: provider.model, messages, stream: true }),
   });
-  if (!response.ok) throw new Error(await readErrorMessage(response));
+  if (!response.ok) throw new Error(await readErrorMessage(provider, response));
   return response.body;
 }
 
@@ -228,7 +252,7 @@ async function* extractDeltas(body) {
       continue;
     }
 
-    if (event.error) throw new Error(event.error.message || "Ошибка SubQ API");
+    if (event.error) throw new Error(event.error.message || "Ошибка API провайдера");
     const delta = event.choices?.[0]?.delta?.content;
     if (delta) yield delta;
   }
@@ -245,7 +269,16 @@ app.get("/healthz", (_req, res) => {
 });
 
 app.get("/api/config", (_req, res) => {
-  res.json({ provider: config.provider, model: config.model, canPublish: Boolean(config.webPublishSecret) });
+  const providers = Object.values(config.providers).map((provider) => ({
+    id: provider.id,
+    model: provider.model,
+    supportsResearch: provider.supportsResearch,
+  }));
+  res.json({
+    providers,
+    defaultProvider: config.defaultProvider,
+    canPublish: Boolean(config.webPublishSecret),
+  });
 });
 
 app.post("/api/chat", async (req, res) => {
@@ -256,11 +289,18 @@ app.post("/api/chat", async (req, res) => {
     });
   }
 
+  let provider;
+  try {
+    provider = getProvider(config, req.body?.provider);
+  } catch (error) {
+    return res.status(400).json({ error: error.message });
+  }
+
   let upstream;
   try {
-    upstream = await openSubqStream(messages);
+    upstream = await openChatStream(provider, messages);
   } catch (error) {
-    console.error("[chat] Ошибка SubQ API:", error.message);
+    console.error(`[chat] Ошибка ${provider.id}:`, error.message);
     return res.status(502).json({ error: error.message });
   }
 
@@ -330,7 +370,14 @@ app.post("/api/publish", async (req, res) => {
   const target = typeof req.body?.target === "string" ? req.body.target : "";
   const [platform, rawIndex] = target.split(":");
   const index = Number.parseInt(rawIndex, 10) || 0;
-  const deps = { config, generateText, researchText };
+
+  let provider;
+  try {
+    provider = getProvider(config, req.body?.provider);
+  } catch (error) {
+    return res.status(400).json({ error: error.message });
+  }
+  const deps = { config, provider, generateText, researchText };
 
   try {
     if (platform === "telegram") {
@@ -338,7 +385,7 @@ app.post("/api/publish", async (req, res) => {
       if (!channelId) throw new Error("Telegram-канал не найден");
       const post = await generateChannelPost(deps, topic, mode, "telegram");
       await publishToChannel(config, post, channelId);
-      return res.json({ ok: true, platform: "telegram", post });
+      return res.json({ ok: true, platform: "telegram", provider: provider.id, post });
     }
     if (platform === "reddit") {
       const subreddit = config.redditSubreddits[index];
@@ -346,7 +393,7 @@ app.post("/api/publish", async (req, res) => {
       const post = await generateChannelPost(deps, topic, mode, "reddit");
       const { title, body } = splitRedditPost(post);
       const url = await postToReddit(config, subreddit, title, body);
-      return res.json({ ok: true, platform: "reddit", title, post: body, url });
+      return res.json({ ok: true, platform: "reddit", provider: provider.id, title, post: body, url });
     }
     return res.status(400).json({ error: "Неизвестная цель публикации" });
   } catch (error) {
@@ -365,8 +412,11 @@ app.use((error, _req, res, _next) => {
 
 const port = Number(process.env.PORT) || 3002;
 app.listen(port, () => {
+  const models = Object.values(config.providers)
+    .map((provider) => `${provider.id}: ${provider.model}`)
+    .join(", ");
   console.log(`AI Chat запущен: http://localhost:${port}`);
-  console.log(`Провайдер: ${config.provider} · модель: ${config.model}`);
+  console.log(`Провайдеры: ${models} (по умолчанию: ${config.defaultProvider})`);
   console.log(`Telegram: ${config.telegramToken ? "подключён" : "не настроен"}`);
   console.log(`Публикация из веба: ${config.webPublishSecret ? "включена" : "выключена"}`);
 });

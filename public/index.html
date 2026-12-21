@@ -13,7 +13,10 @@
           <h1>AI Chat</h1>
           <p id="model-badge" class="badge" hidden></p>
         </div>
-        <button id="clear" class="btn btn--ghost" type="button">Очистить</button>
+        <div class="chat__header-actions">
+          <select id="provider-select" class="provider-select" aria-label="Провайдер и модель" hidden></select>
+          <button id="clear" class="btn btn--ghost" type="button">Очистить</button>
+        </div>
       </header>
 
       <section id="messages" class="messages" aria-live="polite">
