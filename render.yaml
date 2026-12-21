@@ -7,13 +7,7 @@ services:
     startCommand: npm start
     healthCheckPath: /healthz
     envVars:
-      - key: AI_PROVIDER
+      - key: SUBQ_API_KEY
         sync: false
       - key: AI_MODEL
-        sync: false
-      - key: AI_API_KEY
-        sync: false
-      - key: AI_BASE_URL
-        sync: false
-      - key: AI_MAX_TOKENS
         sync: false
