@@ -1,3 +1,6 @@
 node_modules/
 .env
 npm-debug.log*
+server.pid
+server.log
+server.err.log

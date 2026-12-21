@@ -42,6 +42,11 @@ node --env-file=.env server.js
 
 Откройте http://localhost:3002
 
+### Windows: `start.bat` / `stop.bat`
+
+- `start.bat` — запускает сервер в фоне: PID пишется в `server.pid`, логи в `server.log` и `server.err.log`; если рядом есть `.env`, он подхватится автоматически.
+- `stop.bat` — останавливает сервер по PID (или по процессу, занявшему порт 3002).
+
 ## Деплой на Render
 
 1. Запушьте репозиторий на GitHub/GitLab.

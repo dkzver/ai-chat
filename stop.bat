@@ -1,0 +1,4 @@
+@echo off
+cd /d "%~dp0"
+
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$root = $PWD.Path; $pidFile = Join-Path $root 'server.pid'; $targets = @(); if (Test-Path $pidFile) { $old = (Get-Content $pidFile | Select-Object -First 1).Trim(); if ($old -match '^\d+$') { $targets += [int]$old }; Remove-Item $pidFile -Force -ErrorAction SilentlyContinue }; $conns = Get-NetTCPConnection -LocalPort 3002 -State Listen -ErrorAction SilentlyContinue; if ($conns) { $targets += $conns.OwningProcess }; $stopped = @(); foreach ($procId in ($targets | Sort-Object -Unique)) { if (Get-Process -Id $procId -ErrorAction SilentlyContinue) { Stop-Process -Id $procId -Force -ErrorAction SilentlyContinue; $stopped += $procId } }; if ($stopped.Count -gt 0) { Write-Host ('Server stopped (PID ' + ($stopped -join ', ') + ').') } else { Write-Host 'Server is not running.' }"
