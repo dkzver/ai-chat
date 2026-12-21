@@ -15,9 +15,11 @@
 
 | Переменная      | Обязательно | Описание                                                        |
 | --------------- | ----------- | --------------------------------------------------------------- |
-| `SUBQ_API_KEY`  | да          | API-ключ из https://console.subq.ai/api-keys                    |
-| `AI_MODEL`      | нет         | Модель SubQ, по умолчанию `subq-savant-1.4`                     |
-| `AI_BASE_URL`   | нет         | Переопределить базовый URL, по умолчанию `https://api.subq.ai/v1` |
+| `AI_PROVIDER`   | нет         | `subq` (по умолчанию) или `nvidia`                              |
+| `SUBQ_API_KEY`  | для `subq`  | API-ключ из https://console.subq.ai/api-keys                    |
+| `NVIDIA_API_KEY`| для `nvidia`| API-ключ из https://build.nvidia.com                             |
+| `AI_MODEL`      | нет         | Модель: по умолчанию `subq-savant-1.4` (SubQ) или `nvidia/nemotron-3.5-lightning-30b-a3b` (NVIDIA) |
+| `AI_BASE_URL`   | нет         | Переопределить базовый URL, по умолчанию `https://api.subq.ai/v1` или `https://integrate.api.nvidia.com/v1` |
 | `PORT`          | нет         | Порт сервера; Render задаёт автоматически                        |
 
 ## Локальный запуск

@@ -31,11 +31,13 @@ export async function generateChannelPost({ config, generateText, researchText }
     "Напиши один готовый пост.",
   ].join("\n");
 
-  try {
-    const text = await researchText(instructions, input);
-    if (text) return text.slice(0, MAX_MESSAGE_LENGTH);
-  } catch (error) {
-    console.error("[post] research failed, fallback to chat:", error.message);
+  if (config.supportsResearch) {
+    try {
+      const text = await researchText(instructions, input);
+      if (text) return text.slice(0, MAX_MESSAGE_LENGTH);
+    } catch (error) {
+      console.error("[post] research failed, fallback to chat:", error.message);
+    }
   }
 
   const text = await generateText(systemPrompt, quickPrompt);

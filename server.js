@@ -11,19 +11,39 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SUBQ_BASE_URL = "https://api.subq.ai/v1";
 const DEFAULT_MODEL = "subq-savant-1.4";
 
+/** Провайдеры: ключ берётся из keyEnv, модель по умолчанию — из defaultModel. */
+const PROVIDERS = {
+  subq: { baseUrl: SUBQ_BASE_URL, keyEnv: "SUBQ_API_KEY", defaultModel: DEFAULT_MODEL, hint: "получите ключ на https://console.subq.ai" },
+  nvidia: {
+    baseUrl: "https://integrate.api.nvidia.com/v1",
+    keyEnv: "NVIDIA_API_KEY",
+    defaultModel: "nvidia/nemotron-3.5-lightning-30b-a3b",
+    hint: "получите ключ на https://build.nvidia.com",
+  },
+};
+
 const ROLES = new Set(["user", "assistant", "system"]);
 const MAX_MESSAGES = 100;
 const MAX_CHARS_PER_MESSAGE = 32_000;
 const MAX_TOTAL_CHARS = 200_000;
 
 function loadConfig() {
-  const apiKey = (process.env.SUBQ_API_KEY || "").trim();
-  if (!apiKey) {
-    throw new Error("SUBQ_API_KEY не задан (получите ключ на https://console.subq.ai)");
+  const provider = (process.env.AI_PROVIDER || "subq").trim().toLowerCase();
+  const preset = PROVIDERS[provider];
+  if (!preset) {
+    throw new Error(`AI_PROVIDER: неизвестный провайдер "${provider}". Поддерживаются: ${Object.keys(PROVIDERS).join(", ")}`);
   }
 
-  const model = (process.env.AI_MODEL || DEFAULT_MODEL).trim();
-  const baseUrl = (process.env.AI_BASE_URL || SUBQ_BASE_URL).trim().replace(/\/+$/, "");
+  const apiKey = (process.env[preset.keyEnv] || "").trim();
+  if (!apiKey) {
+    throw new Error(`${preset.keyEnv} не задан (${preset.hint})`);
+  }
+
+  const model = (process.env.AI_MODEL || preset.defaultModel).trim();
+  if (!model) {
+    throw new Error("AI_MODEL не задан");
+  }
+  const baseUrl = (process.env.AI_BASE_URL || preset.baseUrl).trim().replace(/\/+$/, "");
 
   const telegramToken = (process.env.TELEGRAM_BOT_TOKEN || "").trim();
   const telegramSecret = (process.env.TELEGRAM_WEBHOOK_SECRET || "").trim();
@@ -52,6 +72,8 @@ function loadConfig() {
     .filter(Boolean);
 
   return {
+    provider,
+    supportsResearch: provider === "subq",
     apiKey,
     model,
     baseUrl,
@@ -217,7 +239,7 @@ app.get("/healthz", (_req, res) => {
 });
 
 app.get("/api/config", (_req, res) => {
-  res.json({ provider: "subq", model: config.model, canPublish: Boolean(config.webPublishSecret) });
+  res.json({ provider: config.provider, model: config.model, canPublish: Boolean(config.webPublishSecret) });
 });
 
 app.post("/api/chat", async (req, res) => {
@@ -338,7 +360,7 @@ app.use((error, _req, res, _next) => {
 const port = Number(process.env.PORT) || 3002;
 app.listen(port, () => {
   console.log(`AI Chat запущен: http://localhost:${port}`);
-  console.log(`SubQ · модель: ${config.model}`);
+  console.log(`Провайдер: ${config.provider} · модель: ${config.model}`);
   console.log(`Telegram: ${config.telegramToken ? "подключён" : "не настроен"}`);
   console.log(`Публикация из веба: ${config.webPublishSecret ? "включена" : "выключена"}`);
 });
