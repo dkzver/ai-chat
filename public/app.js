@@ -14,20 +14,38 @@ const publishSecret = document.getElementById("publish-secret");
 const history = [];
 let busy = false;
 
+function addProviderOption(providerId, model, defaultModel, parent = providerSelect) {
+  const option = document.createElement("option");
+  option.value = `${providerId}|${model}`;
+  option.textContent = `${providerId} · ${model}${model === defaultModel ? " (по умолчанию)" : ""}`;
+  parent.appendChild(option);
+}
+
+function selectedModel() {
+  const [provider, ...rest] = (providerSelect.value || "").split("|");
+  return { provider, model: rest.join("|") };
+}
+
 fetch("/api/config")
   .then((response) => (response.ok ? response.json() : null))
   .then((config) => {
     if (!config) return;
     const providers = config.providers || [];
     for (const provider of providers) {
-      const option = document.createElement("option");
-      option.value = provider.id;
-      option.textContent = `${provider.id} · ${provider.model}`;
-      providerSelect.appendChild(option);
+      const models = provider.models?.length ? provider.models : [provider.model];
+      if (models.length === 1) {
+        addProviderOption(provider.id, models[0], provider.model);
+      } else {
+        const group = document.createElement("optgroup");
+        group.label = `${provider.id} (бесплатные модели — с пометкой)`;
+        for (const model of models) addProviderOption(provider.id, model, provider.model, group);
+        providerSelect.appendChild(group);
+      }
     }
-    const saved = localStorage.getItem("provider");
-    providerSelect.value = providers.some((p) => p.id === saved) ? saved : config.defaultProvider;
-    providerSelect.hidden = providers.length < 2;
+    const saved = localStorage.getItem("modelSelection");
+    const values = [...providerSelect.querySelectorAll("option")].map((option) => option.value);
+    if (saved && values.includes(saved)) providerSelect.value = saved;
+    providerSelect.hidden = values.length < 2;
     updateBadge();
 
     if (config.canPublish) {
@@ -56,7 +74,7 @@ function updateBadge() {
 }
 
 providerSelect.addEventListener("change", () => {
-  localStorage.setItem("provider", providerSelect.value);
+  localStorage.setItem("modelSelection", providerSelect.value);
   updateBadge();
 });
 
@@ -139,7 +157,7 @@ async function sendMessage(text) {
     const response = await fetch("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ messages: history, provider: providerSelect.value }),
+      body: JSON.stringify({ messages: history, ...selectedModel() }),
     });
 
     if (!response.ok) {
@@ -187,7 +205,7 @@ async function publishPost(text) {
     const response = await fetch("/api/publish", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${secret}` },
-      body: JSON.stringify({ topic: text, target: publishTarget.value, provider: providerSelect.value }),
+      body: JSON.stringify({ topic: text, target: publishTarget.value, ...selectedModel() }),
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);

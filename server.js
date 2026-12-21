@@ -96,6 +96,50 @@ function getProvider(config, id) {
   return provider;
 }
 
+const modelsCache = new Map();
+const MODELS_TTL_MS = 60 * 60 * 1000;
+
+/** Список моделей провайдера: настроенная модель + бесплатные модели из каталога (кэш на час). */
+async function availableModelsFor(provider) {
+  const cached = modelsCache.get(provider.id);
+  if (cached && Date.now() < cached.expiresAt) return cached.models;
+
+  let models = [provider.model];
+  try {
+    const response = await fetch(`${provider.baseUrl}/models`, {
+      headers: { Authorization: `Bearer ${provider.apiKey}` },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (response.ok) {
+      const data = await response.json();
+      const free = (data.data || [])
+        .filter((item) => Number(item.pricing?.prompt) === 0 && Number(item.pricing?.completion) === 0)
+        .filter((item) => {
+          const outputs = item.architecture?.output_modalities;
+          return !outputs || (outputs.includes("text") && !outputs.includes("audio"));
+        })
+        .map((item) => item.id);
+      models = [...new Set([provider.model, ...free])];
+    }
+  } catch (error) {
+    console.error(`[models] ${provider.id}:`, error.message);
+  }
+  modelsCache.set(provider.id, { expiresAt: Date.now() + MODELS_TTL_MS, models });
+  return models;
+}
+
+async function resolveProvider(config, id, model) {
+  const provider = getProvider(config, id);
+  const requested = typeof model === "string" ? model.trim() : "";
+  if (!requested || requested === provider.model) return provider;
+
+  const allowed = provider.id === "openrouter" ? await availableModelsFor(provider) : [provider.model];
+  if (!allowed.includes(requested)) {
+    throw new Error(`Модель "${requested}" недоступна для ${provider.id}`);
+  }
+  return { ...provider, model: requested };
+}
+
 function loadConfig() {
   const { providers, defaultProvider } = loadProviders();
 
@@ -328,12 +372,15 @@ app.get("/healthz", (_req, res) => {
   res.json({ ok: true });
 });
 
-app.get("/api/config", (_req, res) => {
-  const providers = Object.values(config.providers).map((provider) => ({
-    id: provider.id,
-    model: provider.model,
-    supportsResearch: provider.supportsResearch,
-  }));
+app.get("/api/config", async (_req, res) => {
+  const providers = await Promise.all(
+    Object.values(config.providers).map(async (provider) => ({
+      id: provider.id,
+      model: provider.model,
+      models: provider.id === "openrouter" ? await availableModelsFor(provider) : [provider.model],
+      supportsResearch: provider.supportsResearch,
+    })),
+  );
   res.json({
     providers,
     defaultProvider: config.defaultProvider,
@@ -351,7 +398,7 @@ app.post("/api/chat", async (req, res) => {
 
   let provider;
   try {
-    provider = getProvider(config, req.body?.provider);
+    provider = await resolveProvider(config, req.body?.provider, req.body?.model);
   } catch (error) {
     return res.status(400).json({ error: error.message });
   }
@@ -433,7 +480,7 @@ app.post("/api/publish", async (req, res) => {
 
   let provider;
   try {
-    provider = getProvider(config, req.body?.provider);
+    provider = await resolveProvider(config, req.body?.provider, req.body?.model);
   } catch (error) {
     return res.status(400).json({ error: error.message });
   }
@@ -476,7 +523,7 @@ app.post("/api/research", async (req, res) => {
   }
   let provider;
   try {
-    provider = getProvider(config, req.body?.provider);
+    provider = await resolveProvider(config, req.body?.provider, req.body?.model);
   } catch (error) {
     return res.status(400).json({ error: error.message });
   }
