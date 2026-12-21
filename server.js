@@ -36,6 +36,7 @@ function loadProviders() {
   const requested = (process.env.AI_PROVIDER || "").trim().toLowerCase();
   const globalModel = (process.env.AI_MODEL || "").trim();
   const globalBaseUrl = (process.env.AI_BASE_URL || "").trim().replace(/\/+$/, "");
+  const globalMaxTokens = Number.parseInt(process.env.AI_MAX_TOKENS || "", 10);
 
   const providers = {};
   for (const [id, preset] of Object.entries(PROVIDERS)) {
@@ -52,8 +53,12 @@ function loadProviders() {
       (process.env[`${envPrefix}_BASE_URL`] || "").trim().replace(/\/+$/, "") ||
       (isDefault ? globalBaseUrl : "") ||
       preset.baseUrl;
+    const providerMaxTokens = Number.parseInt(process.env[`${envPrefix}_MAX_TOKENS`] || "", 10);
+    const maxTokens = [providerMaxTokens, isDefault ? globalMaxTokens : NaN]
+      .find((value) => Number.isFinite(value) && value > 0) ||
+      (id === "subq" ? 0 : 8192);
 
-    providers[id] = { id, apiKey, model, baseUrl, supportsResearch: id === "subq" };
+    providers[id] = { id, apiKey, model, baseUrl, maxTokens, supportsResearch: id === "subq" };
   }
 
   const ids = Object.keys(providers);
@@ -159,19 +164,22 @@ async function readErrorMessage(provider, response) {
 }
 
 async function generateText(provider, system, user) {
+  const payload = {
+    model: provider.model,
+    messages: [
+      { role: "system", content: system },
+      { role: "user", content: user },
+    ],
+  };
+  if (provider.maxTokens) payload.max_tokens = provider.maxTokens;
+
   const response = await fetch(`${provider.baseUrl}/chat/completions`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${provider.apiKey}`,
     },
-    body: JSON.stringify({
-      model: provider.model,
-      messages: [
-        { role: "system", content: system },
-        { role: "user", content: user },
-      ],
-    }),
+    body: JSON.stringify(payload),
   });
   if (!response.ok) throw new Error(await readErrorMessage(provider, response));
   const data = await response.json();
@@ -210,6 +218,9 @@ async function researchText(provider, instructions, input) {
 }
 
 async function openChatStream(provider, messages) {
+  const payload = { model: provider.model, messages, stream: true };
+  if (provider.maxTokens) payload.max_tokens = provider.maxTokens;
+
   const response = await fetch(`${provider.baseUrl}/chat/completions`, {
     method: "POST",
     headers: {
@@ -217,7 +228,7 @@ async function openChatStream(provider, messages) {
       Accept: "text/event-stream",
       Authorization: `Bearer ${provider.apiKey}`,
     },
-    body: JSON.stringify({ model: provider.model, messages, stream: true }),
+    body: JSON.stringify(payload),
   });
   if (!response.ok) throw new Error(await readErrorMessage(provider, response));
   return response.body;
