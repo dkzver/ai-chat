@@ -14,6 +14,12 @@ const DEFAULT_MODEL = "subq-savant-1.4";
 /** Провайдеры: ключ берётся из keyEnv, модель по умолчанию — из defaultModel. */
 const PROVIDERS = {
   subq: { baseUrl: SUBQ_BASE_URL, keyEnv: "SUBQ_API_KEY", defaultModel: DEFAULT_MODEL, hint: "получите ключ на https://console.subq.ai" },
+  openrouter: {
+    baseUrl: "https://openrouter.ai/api/v1",
+    keyEnv: "OPENROUTER_API_KEY",
+    defaultModel: "nvidia/nemotron-3.5-lightning",
+    hint: "получите ключ на https://openrouter.ai/keys",
+  },
   nvidia: {
     baseUrl: "https://integrate.api.nvidia.com/v1",
     keyEnv: "NVIDIA_API_KEY",
